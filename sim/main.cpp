@@ -1,6 +1,7 @@
 // The cluster in a PC window: real driver and screen code, fake ECU.
 //   pio run -e sim -t exec            keys 1-6 pick a scene, T resets the trip
 //   .pio/build/sim/program --check D  no window: checks and saves D/<scene>.ppm
+//   .pio/build/sim/program --video | ffmpeg -f rawvideo -pix_fmt rgb24 -s 800x480 -r 12.5 -i - -vf "scale=640:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none" preview/cluster.gif
 #undef NDEBUG
 #include <assert.h>
 #include <math.h>
@@ -111,6 +112,33 @@ static void runMs(uint32_t ms) {
   while (ms--) { now++; stepRide(.001f); dukePoll(); stepDash(); }
 }
 
+static void writePixels(LGFX_Sprite &canvas, FILE *f) {
+  for (int y = 0; y < 480; y++)
+    for (int x = 0; x < 800; x++) {
+      auto c = canvas.readPixelRGB(x, y);
+      uint8_t rgb[] = {c.r, c.g, c.b};
+      fwrite(rgb, 1, 3, f);
+    }
+}
+
+// One whole ride, then three seconds of warnings, as raw 800x480 rgb24 at 12.5 frames a second.
+static int video() {
+  static LGFX_Sprite canvas;
+  canvas.setColorDepth(24);
+  assert(canvas.createSprite(800, 480));
+  dash.odometerM = 24318000;
+  dash.tripM = 86400;
+  dukeBegin(5, 4, false);
+  runMs(500);
+  auto frame = [] { drawScreen(canvas, dash); writePixels(canvas, stdout); runMs(80); };
+  while (mode != BRAKE) frame();
+  while (mode == BRAKE) frame();
+  scene = 5;
+  runMs(1500);
+  for (int i = 0; i < 38; i++) frame();
+  return 0;
+}
+
 static int check(const std::string &dir) {
   static LGFX_Sprite canvas;
   canvas.setColorDepth(24);
@@ -129,12 +157,7 @@ static int check(const std::string &dir) {
     FILE *f = fopen((dir + "/" + NAMES[scene] + ".ppm").c_str(), "wb");
     assert(f);
     fprintf(f, "P6 800 480 255\n");
-    for (int y = 0; y < 480; y++)
-      for (int x = 0; x < 800; x++) {
-        auto c = canvas.readPixelRGB(x, y);
-        uint8_t rgb[] = {c.r, c.g, c.b};
-        fwrite(rgb, 1, 3, f);
-      }
+    writePixels(canvas, f);
     fclose(f);
     if (!scene) continue;
     assert(is(60, 50, scene == 2 ? 0xE08F89 : scene == 4 ? 0x202022 : 0xCFCFD1));  // rpm: silver, red to shift, empty
@@ -178,6 +201,7 @@ static int window(bool *running) {
 
 int main(int argc, char **argv) {
   if (argc == 3 && std::string(argv[1]) == "--check") return check(argv[2]);
+  if (argc == 2 && std::string(argv[1]) == "--video") return video();
   fakeFlashFile = std::string(argv[0]) + ".flash";  // delete this file for a brand-new ESP32
   return lgfx::Panel_sdl::main(window);
 }

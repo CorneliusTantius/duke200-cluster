@@ -5,6 +5,8 @@ Reads rpm, speed, gear, coolant, throttle and fault codes (such as P0118) from t
 **Not yet tried on a Duke 200.** The requests come from [OBDuke](https://github.com/lab-vex/OBDuke), whose
 author tested on a 2015 390 Duke (same generation).
 
+![The cluster in the PC simulator: a made-up ride, then all warnings at once](preview/cluster.gif)
+
 ## See the cluster on a PC
 
 No hardware needed, only PlatformIO and SDL2. This runs the real driver and screen code against a fake ECU:
