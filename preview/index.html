@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Duke 200 cluster</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light;--page:#dedbd6;--bg:#aaa7a1;--ink:#0b0b0b;--fill:#f26a00;--quiet:#827f79}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--page);color:var(--ink);font:500 18px/1.4 "Saira Condensed","Arial Narrow",sans-serif;
+  display:grid;place-content:center;justify-items:center;gap:20px;padding:16px}
+#case{width:min(94vw,1000px,calc((100vh - 170px)*1.55));padding:2.4%;border-radius:26px;background:#1d1d1c;
+  box-shadow:0 2px 0 #4a4845 inset,0 22px 40px -18px #0009}
+svg{display:block;width:100%;border-radius:6px;background:var(--bg)}
+svg text{fill:var(--ink);font-weight:700}
+#fill{fill:var(--fill)}
+.box{fill:var(--ink)}svg .inv{fill:var(--bg)}
+.track{fill:var(--quiet)}.line{fill:var(--ink)}.red{fill:#d90000}
+.shift{--bg:#d90000;--fill:#d90000;--ink:#fff;--quiet:#8f0000}
+#strip{fill:var(--bg)}.hot #strip{fill:#d90000}.hot .foot{fill:#fff}.hot .track{fill:#8f0000}
+fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;justify-content:center;gap:8px}
+legend{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+label{display:flex;align-items:center;min-height:44px;padding:0 16px;border-radius:6px;border:2px solid var(--ink);cursor:pointer}
+label:has(:checked){background:var(--ink);color:var(--page)}
+label:has(:focus-visible){outline:3px solid var(--fill);outline-offset:2px}
+input{position:absolute;opacity:0}
+</style>
+</head>
+<body>
+<div id="case">
+<svg id="lcd" viewBox="0 0 800 480" role="img" aria-label="Motorcycle cluster: rpm fill, speed, gear, coolant and throttle">
+  <polygon id="fill"/>
+  <rect class="red" x="691" y="0" width="109" height="12"/>
+  <g id="ticks"></g>
+  <text id="speed" x="468" y="336" font-size="270" text-anchor="end"></text>
+  <text x="482" y="340" font-size="38">km/h</text>
+  <rect class="box" x="590" y="118" width="180" height="224" rx="10"/>
+  <text id="gear" class="inv" x="680" y="305" font-size="210" text-anchor="middle"></text>
+  <rect id="strip" y="388" width="800" height="92"/>
+  <rect class="line" y="386" width="800" height="4"/>
+  <text id="temp" class="foot" x="30" y="449" font-size="44"></text>
+  <rect class="track" x="190" y="424" width="180" height="20"/><rect id="tempBar" class="line foot" x="190" y="424" height="20"/>
+  <text class="foot" x="430" y="446" font-size="34">Throttle</text>
+  <rect class="track" x="570" y="424" width="200" height="20"/><rect id="thrBar" class="line foot" x="570" y="424" height="20"/>
+</svg>
+</div>
+<fieldset id="scene"><legend>What the bike is doing</legend></fieldset>
+<script>
+{
+const MAX_RPM = 11000, SHIFT_RPM = 9500, HOT_C = 110;
+const $ = id => document.getElementById(id);
+const set = (id, attr, v) => $(id).setAttribute(attr, v);
+const clamp = v => Math.max(0, Math.min(1, v));
+
+// Same five values the ESP32 driver provides; null = dukeGet() returned false.
+function draw({rpm, speed, gear, coolant, throttle}) {
+  const x = 800 * clamp((rpm ?? 0) / MAX_RPM);
+  set('fill', 'points', x < 1 ? '' : x > 799 ? '0,0 800,0 800,388 0,388' : `0,0 ${x},0 ${Math.max(0, x - 60)},388 0,388`);
+  $('speed').textContent = speed == null ? '--' : Math.round(speed);
+  $('gear').textContent = gear == null ? '-' : gear || 'N';
+  $('temp').textContent = coolant == null ? '-- °C' : Math.round(coolant) + ' °C';
+  set('tempBar', 'width', 180 * clamp(((coolant ?? 40) - 40) / 80));
+  set('thrBar', 'width', 200 * clamp((throttle ?? 0) / 100));
+  $('lcd').classList.toggle('shift', rpm >= SHIFT_RPM);
+  $('lcd').classList.toggle('hot', coolant >= HOT_C);
+}
+
+$('ticks').innerHTML = Array.from({length: 10}, (_, i) => {
+  const x = (i + 1) * 800 / 11;
+  return `<rect class="line" x="${x - 1.5}" y="0" width="3" height="22"/><text x="${x}" y="54" font-size="32" text-anchor="middle">${i + 1}</text>`;
+}).join('');
+
+const SCENES = {
+  'Simulated ride': null,
+  'Neutral': {rpm: 1600, speed: 0, gear: 0, coolant: 78, throttle: 0},
+  'Shift now': {rpm: 9800, speed: 74, gear: 3, coolant: 88, throttle: 100},
+  'Overheating': {rpm: 3100, speed: 17, gear: 2, coolant: 114, throttle: 12},
+  'No signal': {},
+};
+$('scene').insertAdjacentHTML('beforeend', Object.keys(SCENES).map((n, i) =>
+  `<label><input type="radio" name="scene" value="${n}"${i ? '' : ' checked'}>${n}</label>`).join(''));
+
+// Made-up ride: rpm per km/h and km/h per second for each gear, not measured on a bike.
+const RATIO = [0, 270, 180, 132, 104, 86, 74], PULL = [0, 20, 14, 10, 7, 5, 3];
+let mode = 'idle', timer = 0, shiftWait = 0;
+const ride = {rpm: 1600, speed: 0, gear: 0, coolant: 72, throttle: 0};
+function step(dt) {
+  timer += dt; shiftWait -= dt;
+  const go = m => { mode = m; timer = 0; };
+  if (mode === 'idle') { ride.gear = 0; ride.throttle = 0; if (timer > 2) { ride.gear = 1; go('pull'); } }
+  if (mode === 'pull') {
+    ride.throttle = shiftWait > 0 ? 0 : 90;
+    if (shiftWait <= 0) ride.speed += PULL[ride.gear] * dt;
+    if (ride.speed * RATIO[ride.gear] > 9900 && ride.gear < 6) { ride.gear++; shiftWait = .25; }
+    if (ride.speed > 104) go('cruise');
+  }
+  if (mode === 'cruise') {
+    ride.throttle = 35 + 6 * Math.sin(timer * 2);
+    ride.speed += Math.sin(timer) * dt;
+    if (timer > 1.5) ride.gear = 6;
+    if (timer > 6) go('brake');
+  }
+  if (mode === 'brake') {
+    ride.throttle = 0;
+    ride.speed = Math.max(0, ride.speed - 16 * dt);
+    if (ride.gear > 1 && ride.speed * RATIO[ride.gear] < 3800) ride.gear--;
+    if (!ride.speed) go('idle');
+  }
+  const target = Math.max(mode === 'pull' ? 3500 : 1600, ride.speed * RATIO[ride.gear]);
+  ride.rpm += (target - ride.rpm) * Math.min(1, dt * 14);
+  ride.coolant += (88 - ride.coolant) * dt * .03;
+}
+
+for (let i = 0; i < 110; i++) step(.05);  // open mid-ride
+let last = performance.now();
+setInterval(() => {
+  const now = performance.now(), dt = Math.min(.1, (now - last) / 1000);
+  last = now;
+  const fixed = SCENES[document.querySelector('[name=scene]:checked').value];
+  if (!fixed) step(dt);
+  draw(fixed ?? ride);
+}, 50);
+draw(ride);
+}
+</script>
+</body>
+</html>
