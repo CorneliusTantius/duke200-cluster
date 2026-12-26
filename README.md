@@ -57,3 +57,7 @@ optocouplers, since they are 12 V) before the stock cluster can come off.
 Trip and odometer are calculated from speed and saved to the ESP32's flash every 100 m, so a power cut loses at most
 100 m. Set `START_KM` in `duke200-cluster.ino` to the stock odometer before the first ride. Erasing the whole flash
 (`pio run -t erase`) also erases the distance; a normal upload keeps it.
+
+## License
+
+MIT, except the glyphs in the `fonts.h` files: they come from Adwaita Sans and Liberation Sans, under the SIL Open Font License.
